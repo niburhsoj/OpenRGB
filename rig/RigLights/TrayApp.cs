@@ -11,6 +11,7 @@ sealed class TrayApp : ApplicationContext
     readonly NotifyIcon tray;
     readonly SynchronizationContext ui;
     readonly System.Windows.Forms.Timer saveSoon = new() { Interval = 600 };
+    readonly DeviceWatcher watcher;
     MainWindow? window;
     string status = "offline";
     object[] deviceSummary = [];
@@ -37,6 +38,7 @@ sealed class TrayApp : ApplicationContext
         }, null);
         engine.Apply(file.Look, file.HubChannels);
         engine.Start();
+        watcher = new DeviceWatcher(engine.Resend);
         if (!startHidden) ShowWindow();
     }
 
@@ -99,10 +101,30 @@ sealed class TrayApp : ApplicationContext
         {
             if (saveSoon.Enabled) store.Save(file);
             saveSoon.Dispose();
+            watcher.DestroyHandle();
             tray.Visible = false;
             tray.Dispose();
             engine.Dispose();
         }
         base.Dispose(disposing);
+    }
+}
+
+/// <summary>Hidden window that hears when Windows adds or removes a device, or wakes from sleep.</summary>
+sealed class DeviceWatcher : NativeWindow
+{
+    const int WM_POWERBROADCAST = 0x218, PBT_APMRESUMEAUTOMATIC = 0x12, WM_DEVICECHANGE = 0x219, DBT_DEVNODES_CHANGED = 7;
+    readonly Action changed;
+
+    public DeviceWatcher(Action changed)
+    {
+        this.changed = changed;
+        CreateHandle(new CreateParams { Caption = "Rig Lights device watcher" });
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if ((m.Msg == WM_DEVICECHANGE && m.WParam == DBT_DEVNODES_CHANGED) || (m.Msg == WM_POWERBROADCAST && m.WParam == PBT_APMRESUMEAUTOMATIC)) changed();
+        base.WndProc(ref m);
     }
 }

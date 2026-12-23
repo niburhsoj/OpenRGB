@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <chrono>
 #include <libusb.h>
 #include "RGBController.h"
 
@@ -246,6 +247,10 @@ public:
 
 private:
     libusb_device_handle* handle = nullptr;
+    uint16_t    vendor_id  = 0;
+    uint16_t    product_id = 0;
+    bool        transfer_failed = false;
+    std::chrono::steady_clock::time_point last_reconnect;
 
     std::string version;
     std::string location;
@@ -257,6 +262,8 @@ private:
     Channel channels[UNIHUB_CHANNEL_COUNT];
 
     void        CloseLibusb();
+    bool        Reconnect();
+    void        SendAll();
     std::string ReadVersion();
     void        SendConfig(uint16_t wIndex, uint8_t  *config, size_t length);
     void        SendCommit(uint16_t wIndex);

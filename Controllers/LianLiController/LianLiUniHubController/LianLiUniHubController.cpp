@@ -11,6 +11,7 @@
 
 #include <cstring>
 #include "LianLiUniHubController.h"
+#include "LogManager.h"
 
 using namespace std::chrono_literals;
 
@@ -27,6 +28,9 @@ LianLiUniHubController::LianLiUniHubController
     )
 {
     int ret;
+
+    vendor_id   = descriptor->idVendor;
+    product_id  = descriptor->idProduct;
 
     /*--------------------------------------------------------------------*\
     | Open the libusb device.                                              |
@@ -348,6 +352,29 @@ void LianLiUniHubController::DisableSyncMode()
 void LianLiUniHubController::Synchronize()
 {
     /*---------------------------------------------------------------------*\
+    | The hub sometimes drops off USB and comes straight back.  The old     |
+    | handle never works again after that, so open the hub again and repeat |
+    | the whole update.                                                     |
+    \*---------------------------------------------------------------------*/
+    if(handle != nullptr && !transfer_failed)
+    {
+        SendAll();
+
+        if(!transfer_failed)
+        {
+            return;
+        }
+    }
+
+    if(Reconnect())
+    {
+        SendAll();
+    }
+}
+
+void LianLiUniHubController::SendAll()
+{
+    /*---------------------------------------------------------------------*\
     | Configure common settings.                                            |
     \*---------------------------------------------------------------------*/
 
@@ -612,6 +639,76 @@ void LianLiUniHubController::CloseLibusb()
     }
 }
 
+bool LianLiUniHubController::Reconnect()
+{
+    /*-------------------------------------*\
+    | Try at most once a second             |
+    \*-------------------------------------*/
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+
+    if(now - last_reconnect < 1s)
+    {
+        return(false);
+    }
+
+    last_reconnect = now;
+
+    /*-------------------------------------*\
+    | Close first so that libusb forgets    |
+    | the old device before listing again   |
+    \*-------------------------------------*/
+    CloseLibusb();
+
+    libusb_device** devices = nullptr;
+    ssize_t         count   = libusb_get_device_list(NULL, &devices);
+
+    for(ssize_t i = 0; i < count && handle == nullptr; i++)
+    {
+        libusb_device_descriptor descriptor;
+
+        if(libusb_get_device_descriptor(devices[i], &descriptor) < 0
+        || descriptor.idVendor  != vendor_id
+        || descriptor.idProduct != product_id)
+        {
+            continue;
+        }
+
+        if(libusb_open(devices[i], &handle) < 0)
+        {
+            handle = nullptr;
+            continue;
+        }
+
+        /*---------------------------------*\
+        | With several hubs, only take the  |
+        | one this controller had before    |
+        \*---------------------------------*/
+        char serialStr[64];
+        int  length = libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber, reinterpret_cast<unsigned char*>(serialStr), sizeof(serialStr));
+
+        if(!serial.empty() && (length <= 0 || serial != std::string(serialStr, length)))
+        {
+            CloseLibusb();
+        }
+    }
+
+    if(devices != nullptr)
+    {
+        libusb_free_device_list(devices, 1);
+    }
+
+    transfer_failed = (handle == nullptr);
+
+    if(handle == nullptr)
+    {
+        LOG_WARNING("[Lian Li Uni Hub] Connection lost, hub not found yet");
+        return(false);
+    }
+
+    LOG_WARNING("[Lian Li Uni Hub] Connection lost, opened the hub again");
+    return(true);
+}
+
 std::string LianLiUniHubController::ReadVersion()
 {
     /*-------------------------------------*\
@@ -659,7 +756,7 @@ void LianLiUniHubController::SendConfig(uint16_t wIndex, uint8_t  *config, size_
     /*-------------------------------------*\
     | Check for invalid handle              |
     \*-------------------------------------*/
-    if(handle == nullptr)
+    if(handle == nullptr || transfer_failed)
     {
         return;
     }
@@ -667,7 +764,7 @@ void LianLiUniHubController::SendConfig(uint16_t wIndex, uint8_t  *config, size_
     /*-------------------------------------*\
     | Send packet                           |
     \*-------------------------------------*/
-    size_t ret = libusb_control_transfer(handle,            /* dev_handle       */
+    int ret    = libusb_control_transfer(handle,            /* dev_handle       */
                                          0x40,              /* bmRequestType    */
                                          0x80,              /* bRequest         */
                                          0x00,              /* wValue           */
@@ -679,9 +776,10 @@ void LianLiUniHubController::SendConfig(uint16_t wIndex, uint8_t  *config, size_
     /*-------------------------------------*\
     | Check for communication error         |
     \*-------------------------------------*/
-    if(ret != length)
+    if(ret != (int)length)
     {
-        return;
+        LOG_DEBUG("[Lian Li Uni Hub] Transfer to %04X failed: %s", wIndex, libusb_error_name(ret));
+        transfer_failed = true;
     }
 }
 
@@ -697,5 +795,8 @@ void LianLiUniHubController::SendCommit(uint16_t wIndex)
     \*-------------------------------------*/
     SendConfig(wIndex, config, sizeof(config));
 
-    std::this_thread::sleep_for(5ms);
+    if(!transfer_failed)
+    {
+        std::this_thread::sleep_for(5ms);
+    }
 }

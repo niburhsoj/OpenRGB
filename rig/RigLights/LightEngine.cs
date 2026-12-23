@@ -11,7 +11,7 @@ public sealed class LightEngine(int port = 6742) : IDisposable
         public required List<Rig.Run> Runs;
         public required uint[] Next, Sent;
         public required long IntervalMs;
-        public long DueAt;
+        public long DueAt, RepeatAt;
         public bool Ready;
     }
 
@@ -22,6 +22,7 @@ public sealed class LightEngine(int port = 6742) : IDisposable
     string[] hub = ["top", "bottom", "rear", "none"];
     (int channel, long until) flash = (-1, 0);
     bool remap;
+    long resendAt;
     Task? loop;
 
     public event Action<string, RgbDevice[]>? StatusChanged;
@@ -43,6 +44,13 @@ public sealed class LightEngine(int port = 6742) : IDisposable
     public void Flash(int channel)
     {
         lock (gate) flash = (channel, Environment.TickCount64 + 3000);
+        Wake();
+    }
+
+    /// <summary>Sends everything again soon: a light that lost power or reconnected has forgotten its colors.</summary>
+    public void Resend()
+    {
+        lock (gate) resendAt = Environment.TickCount64 + 2000;       // give it time to come back
         Wake();
     }
 
@@ -92,7 +100,11 @@ public sealed class LightEngine(int port = 6742) : IDisposable
             }
 
             Look current; (int channel, long until) blink; bool rebuild;
-            lock (gate) { current = look; blink = flash; rebuild = remap; remap = false; }
+            lock (gate)
+            {
+                current = look; blink = flash; rebuild = remap; remap = false;
+                if (resendAt != 0) { settleAt = resendAt; resendAt = 0; }
+            }
             if (rebuild) targets = Build(devices);
             if (settleAt != 0 && now >= settleAt) { settleAt = 0; foreach (var t in targets) t.Ready = false; }
 
@@ -103,12 +115,15 @@ public sealed class LightEngine(int port = 6742) : IDisposable
             {
                 if (moving && target.Ready && now < target.DueAt) continue;
                 Paint(target, current, time, blinking ? blink.channel : -1, now);
-                if (target.Ready && target.Next.AsSpan().SequenceEqual(target.Sent)) continue;
+                bool same = target.Ready && target.Next.AsSpan().SequenceEqual(target.Sent);
+                bool repeat = same && target.RepeatAt != 0 && now >= target.RepeatAt;
+                if (same && !repeat) continue;
                 if (!target.Ready) await client.SetCustomModeAsync(target.Device.Index, ct);
                 await client.UpdateLedsAsync(target.Device.Index, target.Next, ct);
                 (target.Next, target.Sent) = (target.Sent, target.Next);
                 target.Ready = true;
                 target.DueAt = now + target.IntervalMs;
+                target.RepeatAt = repeat ? 0 : now + 1000;      // once more when it holds still, in case the light missed it
             }
             await wake.WaitAsync(moving ? 25 : blinking ? 100 : 500, ct);
         }
@@ -125,7 +140,7 @@ public sealed class LightEngine(int port = 6742) : IDisposable
             bool ram = d.Name.Contains("DRAM");
             var runs = Rig.Map(d, channels, ram ? stick++ : 0);
             if (runs.Count == 0 || d.LedCount == 0) continue;
-            bool fast = Rig.IsHub(d) || d.Name.Contains("G815");      // the rest are on slow buses
+            bool fast = d.Name.Contains("G815");      // the rest are on slow buses, and one hub update takes over 50 ms
             list.Add(new Target { Device = d, Runs = runs, Next = new uint[d.LedCount], Sent = new uint[d.LedCount], IntervalMs = fast ? 50 : 100 });
         }
         return list;

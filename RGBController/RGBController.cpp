@@ -2100,13 +2100,13 @@ void RGBController::DeviceCallThreadFunction()
     while(DeviceThreadRunning.load() == true)
     {
         /*-------------------------------------------------*\
-        | Snapshot both flags at the same time to prevent   |
-        | scenario where an UpdateMode->UpdateLEDs sequence |
-        | is inadvertently executed out of order, which can |
-        | lead to the LED color being dropped.              |
+        | Read the LED flag first.  Callers request a mode  |
+        | and then LEDs, so if the LED request is visible   |
+        | here the mode request before it is visible too    |
+        | and the mode is always written first.             |
         \*-------------------------------------------------*/
-        bool update_mode = CallFlag_UpdateMode.load();
         bool update_leds = CallFlag_UpdateLEDs.load();
+        bool update_mode = CallFlag_UpdateMode.load();
 
         /*-------------------------------------------------*\
         | Mark the device thread busy before starting the   |
@@ -2120,47 +2120,29 @@ void RGBController::DeviceCallThreadFunction()
             DeviceCallMutex.unlock();
         }
 
+        /*-------------------------------------------------*\
+        | Reset each flag before writing, never after.  A   |
+        | request that arrives during a write must cause    |
+        | another write, or its colors would be dropped and |
+        | the device would keep showing the previous ones.  |
+        \*-------------------------------------------------*/
         if(update_mode == true)
         {
-            if(flags & CONTROLLER_FLAG_RESET_BEFORE_UPDATE)
-            {
-                AccessMutex.lock_shared();
-                CallFlag_UpdateMode = false;
-                DeviceMutex.lock();
-                DeviceUpdateMode();
-                DeviceMutex.unlock();
-                AccessMutex.unlock_shared();
-            }
-            else
-            {
-                AccessMutex.lock_shared();
-                DeviceMutex.lock();
-                DeviceUpdateMode();
-                DeviceMutex.unlock();
-                CallFlag_UpdateMode = false;
-                AccessMutex.unlock_shared();
-            }
+            AccessMutex.lock_shared();
+            CallFlag_UpdateMode = false;
+            DeviceMutex.lock();
+            DeviceUpdateMode();
+            DeviceMutex.unlock();
+            AccessMutex.unlock_shared();
         }
         if(update_leds == true)
         {
-            if(flags & CONTROLLER_FLAG_RESET_BEFORE_UPDATE)
-            {
-                AccessMutex.lock_shared();
-                CallFlag_UpdateLEDs = false;
-                DeviceMutex.lock();
-                DeviceUpdateLEDs();
-                DeviceMutex.unlock();
-                AccessMutex.unlock_shared();
-            }
-            else
-            {
-                AccessMutex.lock_shared();
-                DeviceMutex.lock();
-                DeviceUpdateLEDs();
-                DeviceMutex.unlock();
-                CallFlag_UpdateLEDs = false;
-                AccessMutex.unlock_shared();
-            }
+            AccessMutex.lock_shared();
+            CallFlag_UpdateLEDs = false;
+            DeviceMutex.lock();
+            DeviceUpdateLEDs();
+            DeviceMutex.unlock();
+            AccessMutex.unlock_shared();
         }
         else
         {

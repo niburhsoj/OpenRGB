@@ -72,7 +72,7 @@ public class EngineTests
     }
 
     [Fact]
-    public async Task Steady_light_sends_nothing_more_and_night_turns_all_off()
+    public async Task Steady_light_repeats_once_then_stays_quiet_and_night_turns_all_off()
     {
         using var fake = new FakeOpenRgb(Board, Hub);
         using var engine = new LightEngine(fake.Port);
@@ -80,9 +80,9 @@ public class EngineTests
         engine.Apply(look, Plugs);
         engine.Start();
         await Until(() => Last(fake, 1) is not null, "first colors");
-        await Task.Delay(200);
+        await Until(() => fake.Log.Count(r => r.Id == Leds && r.Device == 0) == 2 && fake.Log.Count(r => r.Id == Leds && r.Device == 1) == 2, "one repeat");
         int sent = fake.Log.Count;
-        await Task.Delay(1200);
+        await Task.Delay(1500);
         Assert.Equal(sent, fake.Log.Count);
         look.Night = true;
         engine.Apply(look, Plugs);
@@ -100,7 +100,22 @@ public class EngineTests
         fake.Log.Clear();
         await Task.Delay(2000);
         Assert.InRange(fake.Log.Count(r => r.Id == Leds && r.Device == 0), 8, 21);
-        Assert.InRange(fake.Log.Count(r => r.Id == Leds && r.Device == 1), 15, 41);
+        Assert.InRange(fake.Log.Count(r => r.Id == Leds && r.Device == 1), 8, 21);
+    }
+
+    [Fact]
+    public async Task Resend_sends_everything_again()
+    {
+        using var fake = new FakeOpenRgb(Board, Hub);
+        using var engine = new LightEngine(fake.Port);
+        engine.Apply(new Look(), Plugs);
+        engine.Start();
+        await Until(() => fake.Log.Count(r => r.Id == CustomMode) == 4, "start and settle", 8000);
+        await Task.Delay(1500);
+        fake.Log.Clear();
+        engine.Resend();
+        await Until(() => Last(fake, 0) is not null && Last(fake, 1) is not null, "everything again");
+        Assert.Equal(2, fake.Log.Count(r => r.Id == CustomMode));
     }
 
     [Fact]

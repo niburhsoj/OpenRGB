@@ -5,7 +5,7 @@ A small Windows app that shows this PC in 3D and controls every light in it. It 
 - Click a part to color only that part, or change everything at once
 - Effects: Solid, Breathe, Flow, Rainbow, Ember
 - Saved looks and a Night switch, also in the tray menu
-- A steady color sends nothing after the first update, and the 3D view only draws when something changes
+- A steady color is sent twice and then nothing more (again when Windows sees a device change), and the 3D view only draws when something changes
 
 ## Layout
 
