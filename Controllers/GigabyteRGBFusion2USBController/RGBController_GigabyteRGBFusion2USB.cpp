@@ -1420,7 +1420,8 @@ void RGBController_RGBFusion2USB::DeviceUpdateLEDs()
                 if(selected_mode->value == 0xFFFF)
                 {
                     controller->SetStripBuiltinEffectState(hdr, false);
-                    controller->SetStripColors(hdr, zones[zone_idx].colors, zones[zone_idx].leds_count);
+                    std::vector<RGBColor> wire_colors = WireColors(zone_idx);
+                    controller->SetStripColors(hdr, wire_colors.data(), (unsigned int)wire_colors.size());
                 }
 
                 /*---------------------------------------------------------*\
@@ -1439,8 +1440,9 @@ void RGBController_RGBFusion2USB::DeviceUpdateLEDs()
                     /*---------------------------------------------------------*\
                     | Apply hardware effects to LED strips                      |
                     \*---------------------------------------------------------*/
+                    RGBColor wire_color = WireColor(zone_idx, *color);
                     controller->SetStripBuiltinEffectState(hdr, true);
-                    controller->SetLEDEffect(hdr, mode_value, selected_mode->speed, selected_mode->brightness, random, color);
+                    controller->SetLEDEffect(hdr, mode_value, selected_mode->speed, selected_mode->brightness, random, &wire_color);
                 }
             }
         }
@@ -1533,7 +1535,8 @@ void RGBController_RGBFusion2USB::DeviceUpdateZoneLEDs(int zone)
             if(selected_mode->value == 0xFFFF)
             {
                 controller->SetStripBuiltinEffectState(hdr, false);
-                controller->SetStripColors(hdr, zones[zone].colors, zones[zone].leds_count);
+                std::vector<RGBColor> wire_colors = WireColors(zone);
+                controller->SetStripColors(hdr, wire_colors.data(), (unsigned int)wire_colors.size());
             }
 
             /*---------------------------------------------------------*\
@@ -1552,8 +1555,9 @@ void RGBController_RGBFusion2USB::DeviceUpdateZoneLEDs(int zone)
                 /*---------------------------------------------------------*\
                 | Apply built-in effects to LED strips                      |
                 \*---------------------------------------------------------*/
+                RGBColor wire_color = WireColor(zone, *color);
                 controller->SetStripBuiltinEffectState(hdr, true);
-                controller->SetLEDEffect(hdr, mode_value, selected_mode->speed, selected_mode->brightness, random, color);
+                controller->SetLEDEffect(hdr, mode_value, selected_mode->speed, selected_mode->brightness, random, &wire_color);
                 controller->ApplyEffect();
             }
         }
@@ -1674,6 +1678,18 @@ RGBColor RGBController_RGBFusion2USB::WireColor(int zone_idx, RGBColor color) co
     }
 
     return(ToRGBColor(RGBGetGValue(color), RGBGetRValue(color), RGBGetBValue(color)));
+}
+
+std::vector<RGBColor> RGBController_RGBFusion2USB::WireColors(int zone_idx) const
+{
+    std::vector<RGBColor> wire_colors(zones[zone_idx].colors, zones[zone_idx].colors + zones[zone_idx].leds_count);
+
+    for(RGBColor& color : wire_colors)
+    {
+        color = WireColor(zone_idx, color);
+    }
+
+    return(wire_colors);
 }
 
 int RGBController_RGBFusion2USB::GetLED_Zone(int led_idx)

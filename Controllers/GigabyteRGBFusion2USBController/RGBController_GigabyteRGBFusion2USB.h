@@ -72,6 +72,7 @@ private:
     std::vector<std::string>    swap_red_green_zones;
     void                        LoadSwapRedGreenZones();
     RGBColor                    WireColor(int zone_idx, RGBColor color) const;
+    std::vector<RGBColor>       WireColors(int zone_idx) const;
 
     /*---------------------------------------------------------*\
     | Per instance layout lookup tables.                        |
