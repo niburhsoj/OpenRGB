@@ -8,7 +8,10 @@ namespace RigLights.Tests;
 /// <summary>Speaks enough of the OpenRGB protocol to stand in for the real thing.</summary>
 sealed class FakeOpenRgb : IDisposable
 {
-    public sealed record Device(string Name, params (string Name, int Leds)[] Zones);
+    public sealed record Device(string Name, params (string Name, int Leds)[] Zones)
+    {
+        public string[] Modes { get; init; } = ["Direct", "Static"];
+    }
     public sealed record Received(uint Id, int Device, byte[] Data)
     {
         public uint[] Colors => [.. Enumerable.Range(0, BitConverter.ToUInt16(Data, 4)).Select(i => BitConverter.ToUInt32(Data, 6 + i * 4))];
@@ -73,8 +76,8 @@ sealed class FakeOpenRgb : IDisposable
         void Str(string v) { var b = Encoding.UTF8.GetBytes(v + "\0"); w.Write((ushort)b.Length); w.Write(b); }
         w.Write(0); w.Write(1);
         Str(d.Name); Str("vendor"); Str("description"); Str("1"); Str("serial"); Str("location");
-        w.Write((ushort)2); w.Write(0);
-        foreach (var mode in new[] { "Direct", "Static" })
+        w.Write((ushort)d.Modes.Length); w.Write(0);
+        foreach (var mode in d.Modes)
         {
             Str(mode);
             for (int i = 0; i < 12; i++) w.Write(i);

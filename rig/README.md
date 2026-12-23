@@ -41,3 +41,4 @@ OpenRGB is GPL-2.0-or-later, and so is this folder. three.js is MIT.
 - The engine opens the Lian Li hub again after it drops off USB, and sets its fan speed again (`LianLiUniHubFans` in `OpenRGB.json`).
 - Rig Lights checks every 15 seconds that OpenRGB still answers, and connects again if not.
 - What happened is in `%APPDATA%\RigLights\log.txt`; the engine writes its own logs to `%APPDATA%\OpenRGB\logs`.
+- The Lian Li hub drops off USB when it gets a steady stream of colors, even three a second. It therefore runs moving effects itself (`HubEffects.cs`), out of step with the other lights.

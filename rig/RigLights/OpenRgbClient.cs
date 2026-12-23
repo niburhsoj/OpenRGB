@@ -6,7 +6,10 @@ namespace RigLights;
 
 public sealed record RgbZone(string Name, int LedStart, int LedCount);
 
-public sealed record RgbDevice(int Index, string Name, string Location, RgbZone[] Zones, int LedCount);
+/// <param name="Data">The mode exactly as the engine described it, to send back with small changes.</param>
+public sealed record RgbMode(int Index, string Name, byte[] Data);
+
+public sealed record RgbDevice(int Index, string Name, string Location, RgbZone[] Zones, int LedCount, RgbMode[] Modes);
 
 /// <summary>Minimal OpenRGB SDK client (protocol 4). Not thread safe for reads: one owner pumps it.</summary>
 public sealed class OpenRgbClient : IDisposable
@@ -18,7 +21,7 @@ public sealed class OpenRgbClient : IDisposable
     enum Packet : uint
     {
         ControllerCount = 0, ControllerData = 1, ProtocolVersion = 40, SetClientName = 50,
-        DeviceListUpdated = 100, UpdateLeds = 1050, SetCustomMode = 1100,
+        DeviceListUpdated = 100, UpdateLeds = 1050, SetCustomMode = 1100, UpdateMode = 1101,
     }
 
     /// <summary>How long the engine may take to answer or accept data before it counts as gone.</summary>
@@ -65,6 +68,17 @@ public sealed class OpenRgbClient : IDisposable
     /// <summary>Puts a device in its per-LED mode ("Direct" or "Custom").</summary>
     public Task SetCustomModeAsync(int device, CancellationToken ct) =>
         SendAsync(Packet.SetCustomMode, device, ReadOnlyMemory<byte>.Empty, ct);
+
+    /// <summary>Starts one of the device's own effects. Leave colors out for effects that have none, or that use the LED colors.</summary>
+    public Task UpdateModeAsync(int device, RgbMode mode, int speed, uint[]? colors, CancellationToken ct)
+    {
+        int fields = 2 + BinaryPrimitives.ReadUInt16LittleEndian(mode.Data);        // behind the name
+        int colorsAt = fields + 12 * 4;
+        byte[] body = colors is null ? [.. mode.Data] : [.. mode.Data[..colorsAt], .. BitConverter.GetBytes((ushort)colors.Length), .. colors.SelectMany(BitConverter.GetBytes)];
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(fields + 8 * 4), speed);
+        byte[] packet = [.. BitConverter.GetBytes(8 + body.Length), .. BitConverter.GetBytes(mode.Index), .. body];
+        return SendAsync(Packet.UpdateMode, device, packet, ct);
+    }
 
     /// <summary>Sends every LED of a device. Colors are 0x00BBGGRR.</summary>
     public Task UpdateLedsAsync(int device, ReadOnlySpan<uint> colors, CancellationToken ct)
@@ -149,13 +163,15 @@ public sealed class OpenRgbClient : IDisposable
         string name = r.String();
         r.String(); r.String(); r.String(); r.String();     // vendor, description, version, serial
         string location = r.String();
-        int modes = r.U16();
+        var modes = new RgbMode[r.U16()];
         r.Skip(4);                      // active mode
-        for (int i = 0; i < modes; i++)
+        for (int i = 0; i < modes.Length; i++)
         {
-            r.String();
+            int from = data.Length - r.Left;
+            string mode = r.String();
             r.Skip(12 * 4);             // value, flags, speed min/max, brightness min/max, colors min/max, speed, brightness, direction, color mode
             r.Skip(r.U16() * 4);
+            modes[i] = new RgbMode(i, mode, data[from..(data.Length - r.Left)].ToArray());
         }
         var zones = new RgbZone[r.U16()];
         int start = 0;
@@ -170,12 +186,13 @@ public sealed class OpenRgbClient : IDisposable
             zones[i] = new RgbZone(zone, start, count);
             start += count;
         }
-        return new RgbDevice(index, name, location, zones, r.U16());
+        return new RgbDevice(index, name, location, zones, r.U16(), modes);
     }
 
     ref struct Reader(ReadOnlySpan<byte> data)
     {
         ReadOnlySpan<byte> rest = data;
+        public readonly int Left => rest.Length;
         public void Skip(int n) => rest = rest[n..];
         public int U16() { int v = BinaryPrimitives.ReadUInt16LittleEndian(rest); Skip(2); return v; }
         public int I32() { int v = BinaryPrimitives.ReadInt32LittleEndian(rest); Skip(4); return v; }

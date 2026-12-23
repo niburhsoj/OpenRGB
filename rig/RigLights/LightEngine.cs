@@ -11,6 +11,8 @@ public sealed class LightEngine(int port = 6742, int checkMs = 15000) : IDisposa
         public required long IntervalMs;
         public long DueAt, RepeatAt;
         public bool Ready;
+        /// <summary>The hub effect that is running, or null while we paint its LEDs.</summary>
+        public string? Own;
     }
 
     readonly CancellationTokenSource stop = new();
@@ -133,7 +135,10 @@ public sealed class LightEngine(int port = 6742, int checkMs = 15000) : IDisposa
             double time = Now;
             foreach (var target in targets)
             {
-                if (moving && target.Ready && now < target.DueAt) continue;
+                bool own = moving && !blinking && Rig.IsHub(target.Device) && HubEffects.Supports(target.Device, current.Effect);
+                if ((moving || own) && target.Ready && now < target.DueAt) continue;
+                if (own) { await RunOwnEffectAsync(client, target, current, now, ct); continue; }
+                if (target.Own is not null) { target.Own = null; target.Ready = false; }        // back to painting it ourselves
                 Paint(target, current, time, blinking ? blink.channel : -1, now);
                 bool same = target.Ready && target.Next.AsSpan().SequenceEqual(target.Sent);
                 bool repeat = same && target.RepeatAt != 0 && now >= target.RepeatAt;
@@ -147,6 +152,28 @@ public sealed class LightEngine(int port = 6742, int checkMs = 15000) : IDisposa
             }
             await wake.WaitAsync(moving ? 25 : blinking ? 100 : 500, ct);
         }
+    }
+
+    /// <summary>
+    /// The fan hub drops off USB when it gets a steady stream of colors, however slow. So it runs moving effects itself:
+    /// a few messages per change, then silence. The price is that the fans do not move in step with the other lights.
+    /// </summary>
+    static async Task RunOwnEffectAsync(OpenRgbClient client, Target target, Look look, long now, CancellationToken ct)
+    {
+        Array.Clear(target.Next);
+        foreach (var run in target.Runs)
+            target.Next.AsSpan(run.Start, run.Count).Fill(Effects.Eval("solid", Effects.Parse(look.Colors.GetValueOrDefault(run.Part.Id)), 0, 0, 0, look.Brightness));
+        var (mode, speed, colors, paint) = HubEffects.Choose(target.Device, look, target.Next);
+        string wanted = $"{mode.Name} {speed} {(colors is null && !paint ? "" : string.Join(',', target.Next))}";
+        bool same = target.Ready && target.Own == wanted;
+        bool repeat = same && target.RepeatAt != 0 && now >= target.RepeatAt;
+        if (same && !repeat) return;
+        await client.UpdateModeAsync(target.Device.Index, mode, speed, colors, ct);
+        if (paint) await client.UpdateLedsAsync(target.Device.Index, target.Next, ct);
+        target.Own = wanted;
+        target.Ready = true;
+        target.DueAt = now + 700;           // while a slider moves, do not flood the hub
+        target.RepeatAt = repeat ? 0 : now + 1500;
     }
 
     List<Target> Build(RgbDevice[] devices)

@@ -104,6 +104,41 @@ public class EngineTests
     }
 
     [Fact]
+    public Task Hub_runs_moving_effects_by_itself() => Task.WhenAll(        // side by side, because each waits for a quiet hub
+        HubRuns("flow", "#0000ff", "Meteor", 3, 2),
+        HubRuns("flow", "#00ff00", "Breathing", 1, 1),          // fans in two colors: Meteor cannot do that
+        HubRuns("rainbow", "#0000ff", "Rainbow Wave", 2, 1));
+
+    static async Task HubRuns(string effect, string rear, string mode, int index, int colors)
+    {
+        using var fake = new FakeOpenRgb(Board, Hub with { Modes = ["Custom", "Breathing", "Rainbow Wave", "Meteor"] });
+        using var engine = new LightEngine(fake.Port);
+        var look = new Look { Effect = effect, Speed = 1, Colors = { ["top"] = "#0000ff", ["bottom"] = "#0000ff", ["rear"] = rear } };
+        engine.Apply(look, Plugs);
+        engine.Start();
+        const uint UpdateMode = 1101;
+        await Until(() => fake.Log.Any(r => r.Id == UpdateMode), "effect started");
+        var data = fake.Log.First(r => r.Id == UpdateMode).Data;
+        int fields = 10 + mode.Length + 1;
+        Assert.Equal((data.Length, index, mode), (BitConverter.ToInt32(data, 0), BitConverter.ToInt32(data, 4), System.Text.Encoding.UTF8.GetString(data, 10, mode.Length)));
+        Assert.Equal((5, colors), (BitConverter.ToInt32(data, fields + 32), BitConverter.ToUInt16(data, fields + 48)));
+        Assert.Equal(fields + 50 + 4 * colors, data.Length);
+        if (mode == "Meteor") Assert.Equal((0xff0000u, 0x190000u), (BitConverter.ToUInt32(data, fields + 50), BitConverter.ToUInt32(data, fields + 54)));
+
+        await Task.Delay(7000);     // start, the repeat, and the resend after OpenRGB loaded its profile
+        fake.Log.Clear();
+        await Task.Delay(2500);
+        Assert.DoesNotContain(fake.Log, r => r.Device == 1 && r.Id is Leds or UpdateMode or CustomMode && r.Device == 1);
+        Assert.Contains(fake.Log, r => r.Device == 0 && r.Id == Leds);          // the board keeps moving
+
+        look.Effect = "solid";
+        engine.Apply(look, Plugs);
+        await Until(() => Last(fake, 1) is not null, "back to painting");
+        Assert.Equal(CustomMode, fake.Log.First(r => r.Device == 1 && r.Id != 1).Id);
+        Assert.Equal(0xff0000u, Last(fake, 1)!.Colors[0]);
+    }
+
+    [Fact]
     public async Task Resend_sends_everything_again()
     {
         using var fake = new FakeOpenRgb(Board, Hub);
