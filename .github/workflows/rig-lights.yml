@@ -1,0 +1,77 @@
+name: Rig Lights
+
+on:
+  push:
+    branches: [custom]
+    tags: ['rig-v*']
+    paths-ignore: ['**.md']
+  pull_request:
+    branches: [custom]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rig-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: 6.8.3
+
+jobs:
+  engine:
+    name: OpenRGB engine
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Compiling OpenRGB is slow. Reuse the last build unless its own code changed.
+      - name: Reuse engine if unchanged
+        id: engine
+        uses: actions/cache@v4
+        with:
+          path: engine-out
+          key: engine-v1-${{ env.QT_VERSION }}-${{ hashFiles('*.cpp', '*.h', 'OpenRGB.pro', 'Controllers/**', 'RGBController/**', 'qt/**', 'dependencies/**', 'i2c_smbus/**', 'SPDAccessor/**', 'KeyboardLayoutManager/**', 'AutoStart/**', 'SuspendResume/**', 'startup/**') }}
+
+      - uses: jurplel/install-qt-action@v4
+        if: steps.engine.outputs.cache-hit != 'true'
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: steps.engine.outputs.cache-hit != 'true'
+        with:
+          arch: x64
+
+      - name: Compile
+        if: steps.engine.outputs.cache-hit != 'true'
+        shell: cmd
+        env:
+          CL: /MP
+        run: |
+          qmake OpenRGB.pro CONFIG-=debug_and_release CONFIG+=release || exit /b 1
+          nmake /NOLOGO || exit /b 1
+          windeployqt --no-quick-import --no-translations --no-system-d3d-compiler --no-compiler-runtime --no-opengl-sw --no-network release || exit /b 1
+
+      - name: Collect files
+        if: steps.engine.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory engine-out | Out-Null
+          Copy-Item release\* engine-out -Recurse -Exclude *.obj,*.pch,*.pdb,moc_*,ui_*,qrc_*,*.res,*.cpp,*.h
+          Copy-Item LICENSE engine-out
+          if (-not (Test-Path engine-out\OpenRGB.exe)) { throw 'OpenRGB.exe is missing' }
+          Get-ChildItem engine-out | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: engine-out
+          if-no-files-found: error
+          retention-days: 30

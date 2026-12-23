@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QTimer>
 #include <QSystemTrayIcon>
@@ -109,6 +110,7 @@ private:
     \*-----------------------------------------------------*/
     QSystemTrayIcon *               trayIcon;
     QMenu *                         trayMenu;
+    QElapsedTimer                   trayMenuShown;
     QMenu *                         trayProfileMenu;
     QMenu *                         trayQuickColorsMenu;
     QAction *                       trayQuickColorsActionRed;

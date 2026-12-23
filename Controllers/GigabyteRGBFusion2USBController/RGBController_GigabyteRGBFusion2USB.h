@@ -66,6 +66,14 @@ private:
     int                         GetLED_Zone(int led_idx);
 
     /*---------------------------------------------------------*\
+    | Zones whose red and green wires are swapped.  Read from   |
+    | the "SwapRedGreenZones" setting (list of zone names).     |
+    \*---------------------------------------------------------*/
+    std::vector<std::string>    swap_red_green_zones;
+    void                        LoadSwapRedGreenZones();
+    RGBColor                    WireColor(int zone_idx, RGBColor color) const;
+
+    /*---------------------------------------------------------*\
     | Per instance layout lookup tables.                        |
     \*---------------------------------------------------------*/
     gb_fusion2_device           instance_layout{};

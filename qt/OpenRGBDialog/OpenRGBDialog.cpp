@@ -355,6 +355,7 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     | Set up tray icon menu                                 |
     \*-----------------------------------------------------*/
     trayMenu = new QMenu( this );
+    connect(trayMenu, &QMenu::aboutToShow, this, [this](){ trayMenuShown.start(); });
 
     trayIcon = new QSystemTrayIcon(this);
 
@@ -405,6 +406,8 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     trayActionRescan = new QAction(tr("Rescan Devices"), this);
     connect(trayActionRescan, SIGNAL(triggered()), this, SLOT(on_ButtonRescan_clicked()));
     trayMenu->addAction(trayActionRescan);
+
+    trayMenu->addSeparator();
 
     trayActionExit = new QAction(tr("Exit"), this );
     connect( trayActionExit, SIGNAL( triggered() ), this, SLOT( on_Exit() ));
@@ -1523,7 +1526,15 @@ void OpenRGBDialog::on_Exit()
     |                                                       |
     | The hide is important, otherwise it won't close when  |
     | minimize on close is enabled                          |
+    |                                                       |
+    | Exit is the entry nearest the mouse when the menu     |
+    | opens.  Ignore a click that lands on it immediately.  |
     \*-----------------------------------------------------*/
+    if(trayMenuShown.isValid() && (trayMenuShown.elapsed() < 500))
+    {
+        return;
+    }
+
     this->hide();
     trayIcon->hide();
     close();

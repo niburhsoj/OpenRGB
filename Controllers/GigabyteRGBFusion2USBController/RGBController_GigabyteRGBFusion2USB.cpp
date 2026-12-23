@@ -11,6 +11,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <algorithm>
 #include <mutex>
 #include "GigabyteFusion2USB_Devices.h"
 #include "RGBController_GigabyteRGBFusion2USB.h"
@@ -640,6 +641,7 @@ void RGBController_RGBFusion2USB::Init_Controller()
     \*---------------------------------------------------------*/
     InitDeviceSpecificConfiguration();
     ApplyDeviceSpecificConfiguration(false);
+    LoadSwapRedGreenZones();
 
     /*---------------------------------------------------------------------*\
     | Culls the mode support based on layout_id.                            |
@@ -1399,7 +1401,8 @@ void RGBController_RGBFusion2USB::DeviceUpdateLEDs()
                 /*---------------------------------------------------------*\
                 | Apply the mode and color to the zone                      |
                 \*---------------------------------------------------------*/
-                controller->SetLEDEffect(zones[zone_idx].leds[led_idx].value, led_mode_value, selected_mode->speed, selected_mode->brightness, random, led_color);
+                RGBColor wire_color = WireColor(zone_idx, *led_color);
+                controller->SetLEDEffect(zones[zone_idx].leds[led_idx].value, led_mode_value, selected_mode->speed, selected_mode->brightness, random, &wire_color);
             }
         }
         /*---------------------------------------------------------*\
@@ -1505,7 +1508,8 @@ void RGBController_RGBFusion2USB::DeviceUpdateZoneLEDs(int zone)
             /*---------------------------------------------------------*\
             | Apply the mode and color to the zone                      |
             \*---------------------------------------------------------*/
-            controller->SetLEDEffect(zones[zone].leds[led_idx].value, led_mode_value, selected_mode->speed, selected_mode->brightness, random, led_color);
+            RGBColor wire_color = WireColor(zone, *led_color);
+            controller->SetLEDEffect(zones[zone].leds[led_idx].value, led_mode_value, selected_mode->speed, selected_mode->brightness, random, &wire_color);
         }
 
         /*---------------------------------------------------------*\
@@ -1614,7 +1618,8 @@ void RGBController_RGBFusion2USB::DeviceUpdateSingleLED(int led)
             color = &selected_mode->colors[0];
         }
 
-        controller->SetLEDEffect(leds[led].value, mode_value, selected_mode->speed, selected_mode->brightness, random, color);
+        RGBColor wire_color = WireColor(zone_idx, *color);
+        controller->SetLEDEffect(leds[led].value, mode_value, selected_mode->speed, selected_mode->brightness, random, &wire_color);
         controller->ApplyEffect();
     }
 
@@ -1635,6 +1640,40 @@ void RGBController_RGBFusion2USB::DeviceUpdateMode()
 void RGBController_RGBFusion2USB::DeviceUpdateZoneMode(int zone)
 {
     DeviceUpdateZoneLEDs(zone);
+}
+
+/*---------------------------------------------------------*\
+| Red/green wire swap                                       |
+|                                                           |
+| OpenRGB.json:                                             |
+|   "SwapRedGreenZones": { "zones": ["I/O Cover"] }         |
+\*---------------------------------------------------------*/
+void RGBController_RGBFusion2USB::LoadSwapRedGreenZones()
+{
+    nlohmann::json settings = ResourceManager::get()->GetSettingsManager()->GetSettings("SwapRedGreenZones");
+
+    swap_red_green_zones.clear();
+
+    if(settings.is_object() && settings.contains("zones") && settings["zones"].is_array())
+    {
+        for(const nlohmann::json& zone_name : settings["zones"])
+        {
+            if(zone_name.is_string())
+            {
+                swap_red_green_zones.push_back(zone_name.get<std::string>());
+            }
+        }
+    }
+}
+
+RGBColor RGBController_RGBFusion2USB::WireColor(int zone_idx, RGBColor color) const
+{
+    if(std::find(swap_red_green_zones.begin(), swap_red_green_zones.end(), zones[zone_idx].name) == swap_red_green_zones.end())
+    {
+        return(color);
+    }
+
+    return(ToRGBColor(RGBGetGValue(color), RGBGetRValue(color), RGBGetBValue(color)));
 }
 
 int RGBController_RGBFusion2USB::GetLED_Zone(int led_idx)

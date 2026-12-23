@@ -1513,6 +1513,19 @@ void RGBController::SetCustomMode()
             && ((modes[mode_idx].color_mode == MODE_COLORS_PER_LED)
              || (modes[mode_idx].color_mode == MODE_COLORS_MODE_SPECIFIC)))
             {
+                /*-----------------------------------------*\
+                | Clear per-zone modes, otherwise a zone    |
+                | left in its own mode by a profile would   |
+                | ignore the new colors                     |
+                \*-----------------------------------------*/
+                for(unsigned int zone_idx = 0; zone_idx < (unsigned int)zones.size(); zone_idx++)
+                {
+                    if(zones[zone_idx].active_mode != -1)
+                    {
+                        SetZoneActiveMode(zone_idx, -1);
+                    }
+                }
+
                 SetActiveMode(mode_idx);
                 UpdateMode();
                 return;

@@ -1303,6 +1303,78 @@ bool ProfileManager::LoadAutoProfile(std::string setting_name)
     }
 }
 
+static bool IsSameDRAMModel(RGBController* controller_1, RGBController* controller_2)
+{
+    return((controller_1->GetDeviceType()  == DEVICE_TYPE_DRAM               )
+        && (controller_2->GetDeviceType()  == DEVICE_TYPE_DRAM               )
+        && (controller_1->GetName()        == controller_2->GetName()        )
+        && (controller_1->GetDescription() == controller_2->GetDescription() )
+        && (controller_1->GetVersion()     == controller_2->GetVersion()     )
+        && (controller_1->GetSerial()      == controller_2->GetSerial()      ));
+}
+
+static std::string GetI2CAddress(RGBController* controller)
+{
+    std::string location = controller->GetLocation();
+    std::size_t loc      = location.rfind(", ");
+
+    if((location.find("I2C: ") != 0) || (loc == std::string::npos))
+    {
+        return("");
+    }
+
+    return(location.substr(loc + 2));
+}
+
+static RGBController* FindMovedDRAM(std::vector<RGBController*>& profile_controllers, RGBController* load_controller)
+{
+    std::vector<RGBController*> saved_sticks;
+    std::string                 address = GetI2CAddress(load_controller);
+
+    if((load_controller->GetDeviceType() != DEVICE_TYPE_DRAM) || address.empty())
+    {
+        return(nullptr);
+    }
+
+    for(RGBController* profile_controller : profile_controllers)
+    {
+        if(IsSameDRAMModel(profile_controller, load_controller))
+        {
+            if(GetI2CAddress(profile_controller) == address)
+            {
+                return(nullptr);
+            }
+
+            saved_sticks.push_back(profile_controller);
+        }
+    }
+
+    if(saved_sticks.empty())
+    {
+        return(nullptr);
+    }
+
+    /*-----------------------------------------------------*\
+    | Find this stick's position among the detected sticks  |
+    \*-----------------------------------------------------*/
+    std::size_t position = 0;
+
+    for(RGBController* controller : ResourceManager::get()->GetRGBControllers())
+    {
+        if(controller == load_controller)
+        {
+            break;
+        }
+
+        if(IsSameDRAMModel(controller, load_controller))
+        {
+            position++;
+        }
+    }
+
+    return(saved_sticks[position % saved_sticks.size()]);
+}
+
 bool ProfileManager::LoadControllerFromListWithOptions
     (
     std::vector<RGBController*>&    profile_controllers,
@@ -1311,6 +1383,13 @@ bool ProfileManager::LoadControllerFromListWithOptions
     bool                            load_state
     )
 {
+    /*-----------------------------------------------------*\
+    | SMBus RAM can be given a new address at every cold    |
+    | boot.  If no saved stick has this stick's address,    |
+    | match by position instead.                            |
+    \*-----------------------------------------------------*/
+    RGBController* dram_match = FindMovedDRAM(profile_controllers, load_controller);
+
     for(std::size_t temp_index = 0; temp_index < profile_controllers.size(); temp_index++)
     {
         RGBController *profile_controller = profile_controllers[temp_index];
@@ -1344,6 +1423,11 @@ bool ProfileManager::LoadControllerFromListWithOptions
         else
         {
             location_check = profile_controller->GetLocation() == load_controller->GetLocation();
+        }
+
+        if(dram_match != nullptr)
+        {
+            location_check = (profile_controller == dram_match);
         }
 
         /*-------------------------------------------------*\
