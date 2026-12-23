@@ -11,8 +11,12 @@ static class Program
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "RigLights.Show");
         if (!first) { show.Set(); return; }         // already running: bring that one forward
 
+        // --port N: use another OpenRGB server (or none, to try the window without touching the lights)
+        int at = Array.IndexOf(args, "--port");
+        int port = at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out int p) ? p : 6742;
+
         ApplicationConfiguration.Initialize();
-        using var app = new TrayApp(startHidden: args.Contains("--tray"));
+        using var app = new TrayApp(startHidden: args.Contains("--tray"), port);
         var waiter = new Thread(() => { while (show.WaitOne()) app.ShowWindow(); }) { IsBackground = true };
         waiter.Start();
         Application.Run(app);

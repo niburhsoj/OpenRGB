@@ -41,7 +41,7 @@ export function createScene(canvas, { onPick, onHover }) {
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
-  let look = null, selected = null, hovered = null, dirty = 3, running = false, last = 0, quality = 0, slow = 0;
+  let look = null, selected = null, hovered = null, dirty = 3, running = false, last = 0, quality = 0;
   const rgb = [0, 0, 0], colors = {};
   /** Eyes see green as far brighter than red or blue. Even that out so every color glows alike. */
   const even = c => {
@@ -69,6 +69,20 @@ export function createScene(canvas, { onPick, onHover }) {
     }
   }
 
+  // If frames are slow, try one step less quality. If that does not help, the screen itself is
+  // the limit (Remote Desktop shows about 30 frames a second), so put the quality back.
+  let settled = false, before = 0, sum = 0, count = 0, skip = 20;
+  function tune(ms) {
+    if (settled || ms > 250 || skip-- > 0) return;
+    sum += ms;
+    if (++count < 40) return;
+    const average = sum / count;
+    sum = count = 0;
+    if (before && average > before * 0.85) { quality--; settled = true; resize(); return; }
+    if (average < 22 || quality === 3) { settled = true; return; }
+    before = average; quality++; skip = 10; resize();
+  }
+
   function frame(time) {
     if (!running) return;
     requestAnimationFrame(frame);
@@ -77,8 +91,7 @@ export function createScene(canvas, { onPick, onHover }) {
     const animated = look && !look.night && look.effect !== 'solid';
     if (moved) dirty = Math.max(dirty, 2);
     if (!look || (!animated && !dirty)) { last = time; return; }
-    // Quality control: 40 slow frames in a row drops one step.
-    if (last && time - last > 26 && time - last < 200) { if (++slow > 40 && quality < 3) { quality++; slow = 0; resize(); } } else slow = Math.max(0, slow - 1);
+    if (last && animated) tune(time - last);
     last = time;
     if (dirty) dirty--;
     if (animated || moved) for (const s of rig.spinners) s.rotation.z -= dt * 5;
@@ -132,6 +145,16 @@ export function createScene(canvas, { onPick, onHover }) {
     },
     select(part) { selected = part; dirty = 3; },
     hover: setHover,
+    /** Average ms to draw one frame, waiting for the graphics card each time. */
+    bench(frames = 60) {
+      const gl = renderer.getContext(), pixel = new Uint8Array(4);
+      const draw = () => { paint(now()); composer.render(0.016); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); };
+      draw(); draw();
+      const start = performance.now();
+      for (let i = 0; i < frames; i++) draw();
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return { ms: +((performance.now() - start) / frames).toFixed(2), gpu: ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL), size: [canvas.width, canvas.height] };
+    },
     info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, quality }),
   };
 }

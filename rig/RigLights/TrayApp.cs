@@ -7,7 +7,7 @@ sealed class TrayApp : ApplicationContext
 {
     readonly Store store = new(Store.DefaultPath);
     readonly RigFile file;
-    readonly LightEngine engine = new();
+    readonly LightEngine engine;
     readonly NotifyIcon tray;
     readonly SynchronizationContext ui;
     readonly System.Windows.Forms.Timer saveSoon = new() { Interval = 600 };
@@ -15,8 +15,9 @@ sealed class TrayApp : ApplicationContext
     string status = "offline";
     object[] deviceSummary = [];
 
-    public TrayApp(bool startHidden)
+    public TrayApp(bool startHidden, int port)
     {
+        engine = new LightEngine(port);
         using var context = new Control();
         context.CreateControl();
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();

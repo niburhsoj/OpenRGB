@@ -204,5 +204,5 @@ function fromHsv([h, s, v]) {
 }
 
 scene.setLook(look); render(); renderLooks(); scene.start();
-window.rig = { receive, select, info: scene.info };
+window.rig = { receive, select, info: scene.info, bench: scene.bench };
 if (host) send({ type: 'ready' }); else receive({ type: 'status', status: 'online' });
