@@ -360,18 +360,108 @@ void LianLiUniHubController::Synchronize()
     \*---------------------------------------------------------------------*/
     if(handle != nullptr && !transfer_failed)
     {
-        SendAll();
+        /*-----------------------------------------------------------------*\
+        | The hub resets itself when it is kept busy, so leave it time      |
+        | between updates.                                                  |
+        \*-----------------------------------------------------------------*/
+        std::this_thread::sleep_until(last_update + update_interval);
+
+        SendUpdate();
 
         if(!transfer_failed)
         {
             return;
         }
+
+        /*-----------------------------------------------------------------*\
+        | Lost twice in ten minutes: it needs even more time                |
+        \*-----------------------------------------------------------------*/
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+
+        if(last_loss != std::chrono::steady_clock::time_point() && (now - last_loss) < 10min && update_interval < 1200ms)
+        {
+            update_interval *= 2;
+            LOG_WARNING("[Lian Li Uni Hub] Slowing updates to one every %d ms", (int)update_interval.count());
+        }
+
+        last_loss = now;
     }
 
     if(Reconnect())
     {
+        SendUpdate();
+    }
+}
+
+void LianLiUniHubController::SendUpdate()
+{
+    if(!SendChangedColors())
+    {
         SendAll();
     }
+
+    last_update = std::chrono::steady_clock::now();
+    sent_valid  = !transfer_failed;
+    memcpy(sent_channels, channels, sizeof(channels));
+}
+
+/*---------------------------------------------------------*\
+| Sending the whole configuration with every animation      |
+| frame makes the hub reset within seconds.  When only      |
+| colors changed, send only those.  Returns false when the  |
+| whole configuration is needed: something else changed, or |
+| nothing did and the caller wants the hub refreshed.       |
+\*---------------------------------------------------------*/
+bool LianLiUniHubController::SendChangedColors()
+{
+    if(!sent_valid || rgbhModeEnabled || syncModeEnabled)
+    {
+        return(false);
+    }
+
+    bool changed[UNIHUB_CHANNEL_COUNT];
+    bool any_changed = false;
+
+    for(size_t i = 0; i < UNIHUB_CHANNEL_COUNT; i++)
+    {
+        const Channel& now  = channels[i];
+        const Channel& sent = sent_channels[i];
+
+        if(now.ledMode       != UNIHUB_LED_MODE_STATIC_COLOR
+        || now.ledMode       != sent.ledMode
+        || now.ledSpeed      != sent.ledSpeed
+        || now.ledDirection  != sent.ledDirection
+        || now.ledBrightness != sent.ledBrightness
+        || now.anyFanCount   != sent.anyFanCount)
+        {
+            return(false);
+        }
+
+        changed[i]   = (now.anyFanCount != UNIHUB_ANY_FAN_COUNT_000) && (memcmp(now.colors, sent.colors, sizeof(now.colors)) != 0);
+        any_changed |= changed[i];
+    }
+
+    if(!any_changed)
+    {
+        return(false);
+    }
+
+    for(size_t i = 0; i < UNIHUB_CHANNEL_COUNT; i++)
+    {
+        if(changed[i])
+        {
+            uint8_t config_colors[192];
+            uint8_t config_mode[1] = { channels[i].ledMode };
+
+            memcpy(config_colors, channels[i].colors, sizeof(config_colors));
+
+            SendConfig(channels[i].ledActionAddress, config_colors, sizeof(config_colors));
+            SendConfig(channels[i].ledModeAddress, config_mode, sizeof(config_mode));
+            SendCommit(channels[i].ledCommitAddress);
+        }
+    }
+
+    return(true);
 }
 
 void LianLiUniHubController::SendAll()
@@ -660,6 +750,7 @@ bool LianLiUniHubController::Reconnect()
     | the old device before listing again   |
     \*-------------------------------------*/
     CloseLibusb();
+    sent_valid = false;
 
     libusb_device** devices = nullptr;
     ssize_t         count   = libusb_get_device_list(NULL, &devices);

@@ -160,8 +160,9 @@ public sealed class LightEngine(int port = 6742, int checkMs = 15000) : IDisposa
             bool ram = d.Name.Contains("DRAM");
             var runs = Rig.Map(d, channels, ram ? stick++ : 0);
             if (runs.Count == 0 || d.LedCount == 0) continue;
-            bool fast = d.Name.Contains("G815");      // the rest are on slow buses, and one hub update takes over 50 ms
-            list.Add(new Target { Device = d, Runs = runs, Next = new uint[d.LedCount], Sent = new uint[d.LedCount], IntervalMs = fast ? 50 : 100 });
+            // The fan hub resets itself when it is kept busy; most other devices are on slow buses.
+            int interval = Rig.IsHub(d) ? 150 : d.Name.Contains("G815") ? 50 : 100;
+            list.Add(new Target { Device = d, Runs = runs, Next = new uint[d.LedCount], Sent = new uint[d.LedCount], IntervalMs = interval });
         }
         return list;
     }

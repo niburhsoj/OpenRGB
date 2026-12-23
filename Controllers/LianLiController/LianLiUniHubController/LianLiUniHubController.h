@@ -251,6 +251,9 @@ private:
     uint16_t    product_id = 0;
     bool        transfer_failed = false;
     std::chrono::steady_clock::time_point last_reconnect;
+    std::chrono::steady_clock::time_point last_update;
+    std::chrono::steady_clock::time_point last_loss;
+    std::chrono::milliseconds update_interval = std::chrono::milliseconds(150);
 
     std::string version;
     std::string location;
@@ -260,9 +263,13 @@ private:
     bool syncModeEnabled = false;
 
     Channel channels[UNIHUB_CHANNEL_COUNT];
+    Channel sent_channels[UNIHUB_CHANNEL_COUNT];    /* What the hub shows now, if sent_valid */
+    bool    sent_valid = false;
 
     void        CloseLibusb();
     bool        Reconnect();
+    void        SendUpdate();
+    bool        SendChangedColors();
     void        SendAll();
     void        RestoreFanSpeed();
     std::string ReadVersion();
