@@ -133,6 +133,7 @@ export function createScene(canvas, { onPick, onHover }) {
   });
   canvas.addEventListener('pointerleave', () => setHover(null));
 
+  canvas.addEventListener('webglcontextrestored', () => { dirty = 3; });     // after a graphics driver reset
   const start = () => { if (!running) { running = true; last = 0; dirty = 3; requestAnimationFrame(frame); } };
   document.addEventListener('visibilitychange', () => { if (document.hidden) running = false; else start(); });
 

@@ -6,7 +6,9 @@ $config  = Join-Path $UserProfileDir 'AppData\Roaming\OpenRGB'
 $programs = Join-Path $UserProfileDir 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
 $backup  = Join-Path $target 'backup'
 if (-not (Test-Path $backup)) { throw "No backup in $backup" }
-Get-Process RigLights, OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
+# Rig Lights first: its guard would start OpenRGB again.
+Get-Process RigLights -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 Copy-Item (Join-Path $backup 'OpenRGB.json') $config -Force
 Copy-Item (Join-Path $backup 'profiles\*') (Join-Path $config 'profiles') -Force

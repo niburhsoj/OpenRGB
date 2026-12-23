@@ -9,7 +9,9 @@ $backup  = Join-Path $target 'backup'
 
 if (-not (Test-Path $config)) { throw "OpenRGB settings not found in $config" }
 if (-not (Test-Path $starter)) { throw "Startup script not found: $starter" }
-Get-Process RigLights, OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
+# Rig Lights first: its guard would start OpenRGB again.
+Get-Process RigLights -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 
 # Keep the first originals only, so running this twice never overwrites them.
@@ -35,10 +37,19 @@ function Edit-Text($Path, [scriptblock]$Change) {
 Edit-Text (Join-Path $config 'OpenRGB.json') {
     param($t) if ($t -match '"SwapRedGreenZones"') { $t } else { ([regex]'\{').Replace($t, '{ "SwapRedGreenZones": { "zones": ["I/O Cover"] },', 1) }
 }
-# ...so the old hand-made swap in each profile has to go: the light follows the rest of the board again.
+# ...and gives the fans their speed back if the hub drops off USB.
+Edit-Text (Join-Path $config 'OpenRGB.json') {
+    param($t) if ($t -match '"LianLiUniHubFans"') { $t } else { ([regex]'\{').Replace($t, '{ "LianLiUniHubFans": { "rpm": 800 },', 1) }
+}
+# The old hand-made swap in each profile has to go: the light follows the rest of the board again.
 & (Join-Path $target 'app\RigLights.exe') --fix-profiles (Join-Path $config 'profiles') | Out-Null
 $engine = Join-Path $target 'engine'
-Edit-Text $starter { param($t) $t.Replace('C:\Program Files\OpenRGB', $engine) }
+# Start the engine through the guard, which starts it again after a crash or freeze.
+Edit-Text $starter {
+    param($t) $line = "Start-Process '$target\app\RigLights.exe' -ArgumentList '--guard `"$engine\OpenRGB.exe`"' -WorkingDirectory '$target\app'"
+    [regex]::Replace($t, '(?m)^Start-Process [^\r\n]*', $line.Replace('$', '$$'))
+}
+if (-not (Select-String -Path $starter -SimpleMatch '--guard' -Quiet)) { throw "Could not update $starter" }
 
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in @{ Path = "$programs\Rig Lights.lnk"; Arguments = '' }, @{ Path = "$programs\Startup\Rig Lights.lnk"; Arguments = '--tray' }) {

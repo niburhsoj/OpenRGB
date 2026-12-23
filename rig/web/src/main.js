@@ -175,7 +175,7 @@ addEventListener('keydown', e => {
 const STATUS = {
   online: ['Connected', ''],
   starting: ['Finding your lights', 'OpenRGB is still finding your lights. This takes about 40 seconds after it opens.'],
-  offline: ['Not connected', 'OpenRGB is not running, so changes will not reach the real lights yet.'],
+  offline: ['Not connected', 'OpenRGB is not running, so changes will not reach the real lights. To start it, right-click the Rig Lights icon by the clock and choose Start OpenRGB.'],
 };
 function receive(m) {
   if (m.type === 'state') {

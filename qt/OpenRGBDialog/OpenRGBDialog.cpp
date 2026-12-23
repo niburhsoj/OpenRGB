@@ -9,6 +9,7 @@
 
 #include <thread>
 #include "AutoStart.h"
+#include "DetectionManager.h"
 #include "OpenRGBDialog.h"
 #include "JsonUtils.h"
 #include "LogManager.h"
@@ -39,6 +40,7 @@
 #include <QScreen>
 #include <QSpinBox>
 #include <QThread>
+#include <QTimer>
 
 #include <string>
 #include <functional>
@@ -595,8 +597,6 @@ void OpenRGBDialog::changeEvent(QEvent *event)
 
 void OpenRGBDialog::closeEvent(QCloseEvent *event)
 {
-    ResourceManager::get()->WaitForDetection();
-
     if (IsMinimizeOnClose() && !this->isHidden() && event->spontaneous())
     {
 #ifdef __APPLE__
@@ -604,6 +604,17 @@ void OpenRGBDialog::closeEvent(QCloseEvent *event)
 #endif
         hide();
         event->ignore();
+    }
+    else if(DetectionManager::get()->IsDetectionInProgress() && !qApp->isSavingSession())
+    {
+        /*-------------------------------------------------*\
+        | Detection needs this thread to add devices to the |
+        | window.  Waiting for it here would freeze both,   |
+        | so hide now and close when detection is done.     |
+        \*-------------------------------------------------*/
+        hide();
+        event->ignore();
+        QTimer::singleShot(100, this, [this]() { close(); });
     }
     else
     {

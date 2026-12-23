@@ -19,6 +19,8 @@ sealed class FakeOpenRgb : IDisposable
     TcpClient? client;
     public ConcurrentQueue<Received> Log { get; } = new();
     public int Connections;
+    public volatile bool Frozen;                    // accepts data but never answers
+    public byte[]? NextDescription;                 // sent once instead of the real one
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
     public FakeOpenRgb(params Device[] devices)
@@ -47,9 +49,10 @@ sealed class FakeOpenRgb : IDisposable
             var data = new byte[BitConverter.ToInt32(header, 12)];
             await s.ReadExactlyAsync(data);
             Log.Enqueue(new(id, device, data));
+            if (Frozen) continue;
             if (id == 40) await Send(s, id, 0, BitConverter.GetBytes(6));
             if (id == 0) await Send(s, id, 0, BitConverter.GetBytes(devices.Length));
-            if (id == 1) await Send(s, id, device, Describe(devices[device]));
+            if (id == 1) { var d = NextDescription ?? Describe(devices[device]); NextDescription = null; await Send(s, id, device, d); }
         }
     }
 

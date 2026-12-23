@@ -21,6 +21,9 @@ public sealed class OpenRgbClient : IDisposable
         DeviceListUpdated = 100, UpdateLeds = 1050, SetCustomMode = 1100,
     }
 
+    /// <summary>How long the engine may take to answer or accept data before it counts as gone.</summary>
+    public TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     readonly TcpClient tcp = new() { NoDelay = true };
     NetworkStream stream = null!;
     readonly byte[] header = new byte[HeaderSize];
@@ -31,7 +34,7 @@ public sealed class OpenRgbClient : IDisposable
 
     public async Task ConnectAsync(string host, int port, CancellationToken ct)
     {
-        await tcp.ConnectAsync(host, port, ct);
+        await tcp.ConnectAsync(host, port, ct).AsTask().WaitAsync(ReplyTimeout, ct);
         stream = tcp.GetStream();
         await SendAsync(Packet.ProtocolVersion, 0, BitConverter.GetBytes(Protocol), ct);
         await ReceiveAsync(Packet.ProtocolVersion, ct);
@@ -41,8 +44,7 @@ public sealed class OpenRgbClient : IDisposable
     public async Task<RgbDevice[]> ReadDevicesAsync(CancellationToken ct)
     {
         DevicesChanged = false;
-        await SendAsync(Packet.ControllerCount, 0, ReadOnlyMemory<byte>.Empty, ct);
-        int count = BinaryPrimitives.ReadInt32LittleEndian(await ReceiveAsync(Packet.ControllerCount, ct));
+        int count = await CountDevicesAsync(ct);
         var devices = new RgbDevice[count];
         for (int i = 0; i < count; i++)
         {
@@ -50,6 +52,14 @@ public sealed class OpenRgbClient : IDisposable
             devices[i] = ParseDevice(i, await ReceiveAsync(Packet.ControllerData, ct));
         }
         return devices;
+    }
+
+    /// <summary>Also proves that the engine still answers.</summary>
+    public async Task<int> CountDevicesAsync(CancellationToken ct)
+    {
+        await SendAsync(Packet.ControllerCount, 0, ReadOnlyMemory<byte>.Empty, ct);
+        int count = BinaryPrimitives.ReadInt32LittleEndian(await ReceiveAsync(Packet.ControllerCount, ct));
+        return count is >= 0 and < 1000 ? count : throw new InvalidDataException($"Bad device count {count}");
     }
 
     /// <summary>Puts a device in its per-LED mode ("Direct" or "Custom").</summary>
@@ -68,7 +78,7 @@ public sealed class OpenRgbClient : IDisposable
         BinaryPrimitives.WriteUInt16LittleEndian(span[20..], (ushort)colors.Length);
         for (int i = 0; i < colors.Length; i++)
             BinaryPrimitives.WriteUInt32LittleEndian(span[(22 + i * 4)..], colors[i]);
-        return stream.WriteAsync(sendBuffer.AsMemory(0, total), ct).AsTask();
+        return WriteAsync(sendBuffer.AsMemory(0, total), ct);
     }
 
     /// <summary>Reads any waiting notifications and notices a closed connection. Never waits for new data.</summary>
@@ -82,12 +92,16 @@ public sealed class OpenRgbClient : IDisposable
     async Task<byte[]> ReceiveAsync(Packet wanted, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        while (true)
+        timeout.CancelAfter(ReplyTimeout);
+        try
         {
-            var (id, data) = await ReadPacketAsync(timeout.Token);
-            if (id == wanted) return data;
+            while (true)
+            {
+                var (id, data) = await ReadPacketAsync(timeout.Token);
+                if (id == wanted) return data;
+            }
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("OpenRGB does not answer"); }
     }
 
     async Task<(Packet, byte[])> ReadPacketAsync(CancellationToken ct)
@@ -108,7 +122,14 @@ public sealed class OpenRgbClient : IDisposable
         var packet = new byte[HeaderSize + data.Length];
         WriteHeader(packet, id, device, data.Length);
         data.CopyTo(packet.AsMemory(HeaderSize));
-        await stream.WriteAsync(packet, ct);
+        await WriteAsync(packet, ct);
+    }
+
+    /// <summary>A frozen engine stops reading, and a plain write would then wait forever.</summary>
+    Task WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        var write = stream.WriteAsync(data, ct);
+        return write.IsCompletedSuccessfully ? Task.CompletedTask : write.AsTask().WaitAsync(ReplyTimeout, ct);
     }
 
     static void WriteHeader(Span<byte> target, Packet id, int device, int size)

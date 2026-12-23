@@ -12,6 +12,8 @@
 #include <cstring>
 #include "LianLiUniHubController.h"
 #include "LogManager.h"
+#include "ResourceManager.h"
+#include "SettingsManager.h"
 
 using namespace std::chrono_literals;
 
@@ -706,7 +708,52 @@ bool LianLiUniHubController::Reconnect()
     }
 
     LOG_WARNING("[Lian Li Uni Hub] Connection lost, opened the hub again");
+    RestoreFanSpeed();
     return(true);
+}
+
+/*---------------------------------------------------------*\
+| A hub that lost power forgets its fan speed.  Optional,   |
+| in OpenRGB.json:                                          |
+|   "LianLiUniHubFans": { "rpm": 800 }                      |
+\*---------------------------------------------------------*/
+void LianLiUniHubController::RestoreFanSpeed()
+{
+    nlohmann::json settings = ResourceManager::get()->GetSettingsManager()->GetSettings("LianLiUniHubFans");
+
+    if(!settings.is_object() || !settings.contains("rpm") || !settings["rpm"].is_number_integer())
+    {
+        return;
+    }
+
+    int rpm = settings["rpm"].get<int>();
+
+    if(rpm < 800 || rpm > 1900)
+    {
+        LOG_WARNING("[Lian Li Uni Hub] Fan speed %d is outside 800-1900, not set", rpm);
+        return;
+    }
+
+    for(const Channel& channel : channels)
+    {
+        uint8_t config_rpm[2] = { (uint8_t)(rpm & 0xFF), (uint8_t)(rpm >> 8) };
+
+        SendConfig(channel.fanHubActionAddress, config_rpm, sizeof(config_rpm));
+        std::this_thread::sleep_for(20ms);
+        SendCommit(channel.fanHubCommitAddress);
+        std::this_thread::sleep_for(20ms);
+    }
+
+    /*-------------------------------------*\
+    | All four channels under hub control   |
+    \*-------------------------------------*/
+    uint8_t config_fan_mode[2] = { 0x31, 0xF0 };
+
+    SendConfig(UNIHUB_ACTION_ADDRESS, config_fan_mode, sizeof(config_fan_mode));
+    std::this_thread::sleep_for(20ms);
+    SendCommit(UNIHUB_COMMIT_ADDRESS);
+
+    LOG_INFO("[Lian Li Uni Hub] Fan speed set to %d again", rpm);
 }
 
 std::string LianLiUniHubController::ReadVersion()

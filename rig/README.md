@@ -34,3 +34,10 @@ dotnet run --project ../RigLights
 GitHub Actions builds everything on each push to `custom`. Push a tag such as `rig-v1.0.0` to publish a release.
 
 OpenRGB is GPL-2.0-or-later, and so is this folder. three.js is MIT.
+
+## When something goes wrong
+
+- The startup task runs `RigLights.exe --guard`, which opens OpenRGB and starts it again after a crash or a two minute freeze. Choosing Exit in OpenRGB ends it; "Start OpenRGB" in the Rig Lights tray menu brings it back.
+- The engine opens the Lian Li hub again after it drops off USB, and sets its fan speed again (`LianLiUniHubFans` in `OpenRGB.json`).
+- Rig Lights checks every 15 seconds that OpenRGB still answers, and connects again if not.
+- What happened is in `%APPDATA%\RigLights\log.txt`; the engine writes its own logs to `%APPDATA%\OpenRGB\logs`.

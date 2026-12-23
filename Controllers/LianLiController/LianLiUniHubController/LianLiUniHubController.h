@@ -264,6 +264,7 @@ private:
     void        CloseLibusb();
     bool        Reconnect();
     void        SendAll();
+    void        RestoreFanSpeed();
     std::string ReadVersion();
     void        SendConfig(uint16_t wIndex, uint8_t  *config, size_t length);
     void        SendCommit(uint16_t wIndex);

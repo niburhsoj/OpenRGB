@@ -101,13 +101,34 @@ public sealed class Store(string path)
     {
         try
         {
-            if (File.Exists(path)) return JsonSerializer.Deserialize<RigFile>(File.ReadAllText(path), Options) ?? new();
+            if (File.Exists(path)) return Repair(JsonSerializer.Deserialize<RigFile>(File.ReadAllText(path), Options));
         }
         catch (JsonException)
         {
             File.Copy(path, path + ".broken", true);        // keep it, start fresh
         }
         return new();
+    }
+
+    /// <summary>Replaces missing or impossible values, so a hand-edited file cannot break the app.</summary>
+    static RigFile Repair(RigFile? file)
+    {
+        file ??= new();
+        file.Look = Repair(file.Look);
+        file.Saved = [.. (file.Saved ?? []).Where(s => s is not null)];
+        foreach (var s in file.Saved) { s.Name ??= ""; s.Look = Repair(s.Look); }
+        if (file.HubChannels is not { Length: 4 } || file.HubChannels.Any(c => c is null)) file.HubChannels = new RigFile().HubChannels;
+        return file;
+    }
+
+    public static Look Repair(Look? look)
+    {
+        look ??= new();
+        look.Colors ??= [];
+        if (!Effects.All.Contains(look.Effect)) look.Effect = "solid";
+        look.Speed = Math.Clamp(look.Speed, 0, 1);
+        look.Brightness = Math.Clamp(look.Brightness, 0, 1);
+        return look;
     }
 
     public void Save(RigFile file)

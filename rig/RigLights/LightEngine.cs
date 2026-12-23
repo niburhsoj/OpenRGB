@@ -1,9 +1,7 @@
-using System.Diagnostics;
-
 namespace RigLights;
 
 /// <summary>Owns the OpenRGB connection. Sends a device's colors only when they differ from the last ones sent.</summary>
-public sealed class LightEngine(int port = 6742) : IDisposable
+public sealed class LightEngine(int port = 6742, int checkMs = 15000) : IDisposable
 {
     sealed class Target
     {
@@ -23,6 +21,7 @@ public sealed class LightEngine(int port = 6742) : IDisposable
     (int channel, long until) flash = (-1, 0);
     bool remap;
     long resendAt;
+    string lastSaid = "";
     Task? loop;
 
     public event Action<string, RgbDevice[]>? StatusChanged;
@@ -63,25 +62,39 @@ public sealed class LightEngine(int port = 6742) : IDisposable
         {
             try
             {
-                using var client = new OpenRgbClient();
+                using var client = new OpenRgbClient { ReplyTimeout = TimeSpan.FromMilliseconds(Math.Min(checkMs, 10000)) };
                 await client.ConnectAsync("127.0.0.1", port, ct);
+                Say("connected");
                 await DriveAsync(client, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or InvalidDataException or OperationCanceledException or ArgumentOutOfRangeException)
+            catch (Exception e)     // whatever it was, connect again: this loop must never end by itself
             {
-                Debug.WriteLine(e.Message);
-                StatusChanged?.Invoke("offline", []);
+                Say($"not connected: {e.GetType().Name}: {e.Message}");
+                Report("offline", []);
             }
             try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { return; }
         }
+    }
+
+    void Say(string text)
+    {
+        if (text == lastSaid) return;       // the engine may be closed for hours
+        lastSaid = text;
+        Log.Write(text);
+    }
+
+    void Report(string status, RgbDevice[] devices)
+    {
+        try { StatusChanged?.Invoke(status, devices); }
+        catch (Exception e) { Say("status: " + e.Message); }
     }
 
     async Task DriveAsync(OpenRgbClient client, CancellationToken ct)
     {
         RgbDevice[] devices = [];
         List<Target> targets = [];
-        long readAt = 0, settleAt = 0;
+        long readAt = 0, settleAt = 0, checkAt = Environment.TickCount64 + checkMs;
         bool reload = true;
 
         while (!ct.IsCancellationRequested)
@@ -90,13 +103,20 @@ public sealed class LightEngine(int port = 6742) : IDisposable
             long now = Environment.TickCount64;
             if (client.DevicesChanged && !reload) { reload = true; readAt = now + 400; }        // let a burst of changes finish
 
+            if (now >= checkAt)     // notices a frozen engine, and a device change it did not announce
+            {
+                checkAt = now + checkMs;
+                if (await client.CountDevicesAsync(ct) != devices.Length) reload = true;
+            }
+
             if (reload && now >= readAt)
             {
                 reload = false;
                 devices = await client.ReadDevicesAsync(ct);
                 targets = Build(devices);
                 settleAt = now + 4000;      // OpenRGB loads its own profile after detection; send ours once more after that
-                StatusChanged?.Invoke(devices.Length == 0 ? "starting" : "online", devices);
+                Say("lights: " + string.Join(", ", devices.Select(d => d.Name)));
+                Report(devices.Length == 0 ? "starting" : "online", devices);
             }
 
             Look current; (int channel, long until) blink; bool rebuild;

@@ -23,7 +23,7 @@ sealed class TrayApp : ApplicationContext
         context.CreateControl();
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         file = store.Load();
-        saveSoon.Tick += (_, _) => { saveSoon.Stop(); store.Save(file); };
+        saveSoon.Tick += (_, _) => { saveSoon.Stop(); if (!TrySave()) saveSoon.Start(); };
 
         var menu = new ContextMenuStrip();
         menu.Opening += (_, e) => { FillMenu(menu); e.Cancel = false; };
@@ -53,7 +53,8 @@ sealed class TrayApp : ApplicationContext
         if (window is null)
         {
             window = new MainWindow(OnMessage);
-            window.FormClosed += (_, _) => window = null;
+            window.FormClosed += (s, _) => { if (window == s) window = null; };
+            window.Crashed += () => { window?.Close(); ShowWindow(); };
             window.Show();
         }
         if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
@@ -64,6 +65,7 @@ sealed class TrayApp : ApplicationContext
     {
         menu.Items.Clear();
         menu.Items.Add("Open Rig Lights", null, (_, _) => ShowWindow());
+        if (status == "offline" && File.Exists(EnginePath)) menu.Items.Add("Start OpenRGB", null, (_, _) => StartEngine());
         menu.Items.Add(new ToolStripSeparator());
         foreach (var saved in file.Saved)
             menu.Items.Add(saved.Name, null, (_, _) => { file.Look = saved.Look.Clone(); Changed(); SendState(); });
@@ -71,6 +73,24 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripMenuItem("Night (all off)", null, (_, _) => { file.Look.Night = !file.Look.Night; Changed(); SendState(); }) { Checked = file.Look.Night });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
+    }
+
+    static string EnginePath => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "engine", "OpenRGB.exe"));
+
+    /// <summary>For when OpenRGB was closed. Windows asks for permission, because it needs administrator rights.</summary>
+    static void StartEngine()
+    {
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, $"--guard \"{EnginePath}\"") { UseShellExecute = true, Verb = "runas" });
+        }
+        catch (System.ComponentModel.Win32Exception e) { Log.Write("engine not started: " + e.Message); }      // the user chose No
+    }
+
+    bool TrySave()
+    {
+        try { store.Save(file); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("could not save: " + e.Message); return false; }
     }
 
     void Changed()
@@ -85,7 +105,7 @@ sealed class TrayApp : ApplicationContext
         switch (m.GetProperty("type").GetString())
         {
             case "ready": SendState(); SendStatus(); break;
-            case "look": file.Look = m.GetProperty("look").Deserialize<Look>(Store.Wire) ?? file.Look; Changed(); break;
+            case "look": file.Look = Store.Repair(m.GetProperty("look").Deserialize<Look>(Store.Wire)); Changed(); break;
             case "saved": file.Saved = m.GetProperty("saved").Deserialize<List<SavedLook>>(Store.Wire) ?? file.Saved; Changed(); break;
             case "hub": file.HubChannels = m.GetProperty("hubChannels").Deserialize<string[]>(Store.Wire) ?? file.HubChannels; Changed(); break;
             case "flash": engine.Flash(m.GetProperty("channel").GetInt32()); break;
@@ -99,7 +119,7 @@ sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
-            if (saveSoon.Enabled) store.Save(file);
+            if (saveSoon.Enabled) TrySave();
             saveSoon.Dispose();
             watcher.DestroyHandle();
             tray.Visible = false;

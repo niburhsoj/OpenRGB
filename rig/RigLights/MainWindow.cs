@@ -10,6 +10,9 @@ sealed class MainWindow : Form
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(12, 13, 16) };
     readonly Action<JsonElement> onMessage;
 
+    /// <summary>The browser part died; only a new window can bring it back.</summary>
+    public event Action? Crashed;
+
     public MainWindow(Action<JsonElement> onMessage)
     {
         this.onMessage = onMessage;
@@ -51,6 +54,12 @@ sealed class MainWindow : Form
         {
             using var doc = JsonDocument.Parse(a.WebMessageAsJson);
             onMessage(doc.RootElement);
+        };
+        core.ProcessFailed += (_, a) =>
+        {
+            Log.Write($"3D view: {a.ProcessFailedKind}, {a.Reason}");
+            if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) BeginInvoke(() => Crashed?.Invoke());
+            else if (a.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) BeginInvoke(core.Reload);
         };
         core.Navigate("https://rig.local/index.html");
     }

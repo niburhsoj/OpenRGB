@@ -222,6 +222,7 @@ public:
     void                                BeginDetection();
     unsigned int                        GetDetectionPercent();
     std::string                         GetDetectionString();
+    bool                                IsDetectionInProgress() { return(detection_in_progress.load()); }
     void                                WaitForDetection();
 
 #ifdef __linux__
