@@ -1,0 +1,13 @@
+{
+  "name": "rig-lights-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.17.19",
+    "three": "0.188.0"
+  }
+}

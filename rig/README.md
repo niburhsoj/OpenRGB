@@ -1,0 +1,36 @@
+# Rig Lights
+
+A small Windows app that shows this PC in 3D and controls every light in it. It talks to the OpenRGB engine built from this same repository.
+
+- Click a part to color only that part, or change everything at once
+- Effects: Solid, Breathe, Flow, Rainbow, Ember
+- Saved looks and a Night switch, also in the tray menu
+- A steady color sends nothing after the first update, and the 3D view only draws when something changes
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `RigLights/` | Windows app (.NET 8): tray icon, OpenRGB connection, effects |
+| `web/` | 3D view and controls (three.js) |
+| `RigLights.Tests/` | Tests, run against a pretend OpenRGB |
+| `install/` | Install and uninstall scripts |
+
+## Changes to OpenRGB itself
+
+- `SwapRedGreenZones` in `OpenRGB.json` lists motherboard zones whose red and green wires are swapped. Colors are corrected as they are sent, so every app and menu is right.
+- Quick Colors clears per-zone modes, so no zone is left behind.
+- Profiles find RAM by position when its address changes after a power-off.
+- The tray menu ignores a click that lands on Exit as the menu opens.
+
+## Build
+
+```
+cd rig/web && npm ci && npm test && npm run build
+dotnet test ../RigLights.Tests
+dotnet run --project ../RigLights
+```
+
+GitHub Actions builds everything on each push to `custom`. Push a tag such as `rig-v1.0.0` to publish a release.
+
+OpenRGB is GPL-2.0-or-later, and so is this folder. three.js is MIT.

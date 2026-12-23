@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: rig-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   QT_VERSION: 6.8.3
@@ -75,3 +75,65 @@ jobs:
           path: engine-out
           if-no-files-found: error
           retention-days: 30
+
+  app:
+    name: Rig Lights app
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rig/web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and check the page
+        working-directory: rig/web
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit 1 }
+          npm test
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build
+      - name: Test
+        run: dotnet test rig/RigLights.Tests -c Release --nologo
+      - name: Publish
+        run: dotnet publish rig/RigLights -c Release -r win-x64 --self-contained false -p:PublishReadyToRun=true -o app-out --nologo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app-out
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Package
+    needs: [engine, app]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: engine, path: package/engine }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: package/app }
+      - name: Zip
+        run: |
+          Copy-Item rig/install/* package
+          Compress-Archive package/* RigLights.zip
+          (Get-FileHash RigLights.zip -Algorithm SHA256).Hash.ToLower() + '  RigLights.zip' | Out-File RigLights.zip.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RigLights
+          path: RigLights.zip*
+          retention-days: 30
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/rig-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME RigLights.zip RigLights.zip.sha256 --title "Rig Lights $($env:GITHUB_REF_NAME.Substring(5))" --generate-notes

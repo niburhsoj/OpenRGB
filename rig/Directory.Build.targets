@@ -1,0 +1,6 @@
+<Project>
+  <!-- The WebView2 package also adds its WPF control, which this app does not use. -->
+  <Target Name="DropWpfControl" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup><Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup>
+  </Target>
+</Project>

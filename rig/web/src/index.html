@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<title>Rig Lights</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="stage">
+    <canvas id="view" aria-label="3D view of your PC. Drag to turn it, click a part to select it."></canvas>
+    <p id="hint" aria-live="polite">Drag to turn. Click a part to change only that part.</p>
+    <p id="banner" role="status" hidden></p>
+  </section>
+  <aside>
+    <header>
+      <button id="target" type="button" title="Choose what to change"><span id="targetName">Everything</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <button id="night" type="button" aria-pressed="false">Night</button>
+    </header>
+    <div id="partList" hidden></div>
+
+    <section id="colorBox" aria-label="Color">
+      <div id="field" tabindex="0" role="slider" aria-label="Color strength and lightness" aria-valuetext=""><i></i></div>
+      <input id="hue" type="range" min="0" max="360" step="1" aria-label="Hue">
+      <div id="swatches"></div>
+      <label class="hex">Color code <input id="hex" type="text" maxlength="7" spellcheck="false" autocomplete="off"></label>
+    </section>
+    <p id="rainbowNote" hidden>Rainbow uses every color, so there is nothing to pick here.</p>
+
+    <section aria-label="Effect"><div id="effects" role="radiogroup" aria-label="Effect"></div></section>
+    <label class="row">Brightness <input id="brightness" type="range" min="5" max="100"><output></output></label>
+    <label class="row" id="speedRow">Speed <input id="speed" type="range" min="0" max="100"><output></output></label>
+
+    <section id="looksBox" aria-label="Saved looks">
+      <div class="head"><h2>Looks</h2><button id="save" type="button" class="quiet">Save this look</button></div>
+      <form id="saveForm" hidden><input id="saveName" maxlength="28" placeholder="Name" aria-label="Name for this look" autocomplete="off"><button>Save</button></form>
+      <div id="looks"></div>
+    </section>
+
+    <footer><span id="status"><i></i><b>Connecting</b></span><button id="setup" type="button" class="quiet">Match fans</button></footer>
+  </aside>
+</main>
+<dialog id="fans">
+  <h2>Match your Lian Li fans</h2>
+  <p>Press Flash. The fans that blink white on the real PC are the ones on that plug. Choose where they are.</p>
+  <div id="channels"></div>
+  <form method="dialog"><button>Done</button></form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

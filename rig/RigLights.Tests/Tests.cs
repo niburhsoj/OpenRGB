@@ -1,0 +1,133 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using Xunit;
+
+namespace RigLights.Tests;
+
+public class EffectsTests
+{
+    [Fact]
+    public void Matches_the_values_the_page_is_checked_against()
+    {
+        using var cases = JsonDocument.Parse(File.ReadAllText("effects-cases.json"));
+        Assert.NotEqual(0, cases.RootElement.GetArrayLength());
+        foreach (var c in cases.RootElement.EnumerateArray())
+        {
+            uint got = Effects.Eval(c.GetProperty("effect").GetString()!, uint.Parse(c.GetProperty("rgb").GetString()!, NumberStyles.HexNumber),
+                c.GetProperty("pos").GetDouble(), c.GetProperty("t").GetDouble(), c.GetProperty("speed").GetDouble(), c.GetProperty("brightness").GetDouble());
+            var want = c.GetProperty("expect");
+            for (int i = 0; i < 3; i++) Assert.InRange((int)(got >> (8 * i) & 255) - want[i].GetInt32(), -1, 1);
+        }
+    }
+}
+
+public class StoreTests
+{
+    [Fact]
+    public void Round_trips_and_survives_a_damaged_file()
+    {
+        string path = Path.Combine(Directory.CreateTempSubdirectory().FullName, "rig.json");
+        var store = new Store(path);
+        store.Save(new RigFile { Look = new Look { Effect = "flow", Colors = { ["ram"] = "#00ff00" } }, HubChannels = ["rear", "top", "bottom", "none"] });
+        var back = store.Load();
+        Assert.Equal(("flow", "#00ff00", "rear"), (back.Look.Effect, back.Look.Colors["ram"], back.HubChannels[0]));
+        File.WriteAllText(path, "{ not json");
+        Assert.Equal("solid", store.Load().Look.Effect);
+        Assert.True(File.Exists(path + ".broken"));
+    }
+}
+
+public class EngineTests
+{
+    const uint Leds = 1050, CustomMode = 1100;
+    static readonly FakeOpenRgb.Device Board = new("X570 AORUS MASTER", ("D_LED1/D_LED2", 12), ("I/O Cover", 6), ("PCI-E Accent", 1), ("LED_C1/LED_C2", 1));
+    static readonly FakeOpenRgb.Device Hub = new("Lian Li Uni Hub", ("Channel 1", 4), ("Channel 2", 4), ("Channel 3", 4), ("Channel 4", 4));
+    static readonly FakeOpenRgb.Device Ram = new("ENE DRAM", ("Unknown", 5));
+    static readonly string[] Plugs = ["top", "bottom", "rear", "none"];
+
+    static async Task Until(Func<bool> done, string what, int ms = 5000)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done()) { Assert.True(clock.ElapsedMilliseconds < ms, "Timed out: " + what); await Task.Delay(15); }
+    }
+    static FakeOpenRgb.Received? Last(FakeOpenRgb f, int device) => f.Log.LastOrDefault(r => r.Id == Leds && r.Device == device);
+
+    [Fact]
+    public async Task Paints_each_part_its_own_color()
+    {
+        using var fake = new FakeOpenRgb(Board, Hub, Ram);
+        using var engine = new LightEngine(fake.Port);
+        engine.Apply(new Look { Colors = { ["loop"] = "#ff0000", ["aorus"] = "#00ff00", ["chipset"] = "#0000ff", ["header"] = "#ffffff", ["top"] = "#010000", ["bottom"] = "#020000", ["rear"] = "#030000", ["ram"] = "#00ff00" } }, Plugs);
+        engine.Start();
+        await Until(() => Last(fake, 2) is not null, "colors for every device");
+        var board = Last(fake, 0)!.Colors;
+        Assert.All(board[..12], c => Assert.Equal(0x0000ffu, c));
+        Assert.All(board[12..18], c => Assert.Equal(0x00ff00u, c));     // true green: the engine corrects the reversed plug
+        Assert.Equal(new uint[] { 0xff0000, 0xffffff }, board[18..]);
+        Assert.Equal(new uint[] { 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 0, 0, 0, 0 }, Last(fake, 1)!.Colors);
+        Assert.All(Last(fake, 2)!.Colors, c => Assert.Equal(0x00ff00u, c));
+        var order = fake.Log.Where(r => r.Device == 0 && r.Id is Leds or CustomMode).Select(r => r.Id).ToArray();
+        Assert.Equal(CustomMode, order[0]);
+    }
+
+    [Fact]
+    public async Task Steady_light_sends_nothing_more_and_night_turns_all_off()
+    {
+        using var fake = new FakeOpenRgb(Board, Hub);
+        using var engine = new LightEngine(fake.Port);
+        var look = new Look();
+        engine.Apply(look, Plugs);
+        engine.Start();
+        await Until(() => Last(fake, 1) is not null, "first colors");
+        await Task.Delay(200);
+        int sent = fake.Log.Count;
+        await Task.Delay(1200);
+        Assert.Equal(sent, fake.Log.Count);
+        look.Night = true;
+        engine.Apply(look, Plugs);
+        await Until(() => Last(fake, 0)!.Colors.All(c => c == 0) && Last(fake, 1)!.Colors.All(c => c == 0), "all off");
+    }
+
+    [Fact]
+    public async Task Moving_effects_keep_to_each_devices_speed_limit()
+    {
+        using var fake = new FakeOpenRgb(Board, Hub);
+        using var engine = new LightEngine(fake.Port);
+        engine.Apply(new Look { Effect = "rainbow", Speed = 1 }, Plugs);
+        engine.Start();
+        await Until(() => Last(fake, 1) is not null, "first colors");
+        fake.Log.Clear();
+        await Task.Delay(2000);
+        Assert.InRange(fake.Log.Count(r => r.Id == Leds && r.Device == 0), 8, 21);
+        Assert.InRange(fake.Log.Count(r => r.Id == Leds && r.Device == 1), 15, 41);
+    }
+
+    [Fact]
+    public async Task Comes_back_after_openrgb_restarts_and_rereads_changed_devices()
+    {
+        using var fake = new FakeOpenRgb(Board);
+        using var engine = new LightEngine(fake.Port);
+        engine.Apply(new Look(), Plugs);
+        engine.Start();
+        await Until(() => Last(fake, 0) is not null, "first colors");
+        await fake.DeviceListUpdated();
+        await Until(() => fake.Log.Count(r => r.Id == 1) == 2, "second read");
+        fake.Log.Clear();
+        fake.DropClient();
+        await Until(() => fake.Connections == 2 && Last(fake, 0) is not null, "reconnect", 8000);
+    }
+}
+
+public class ProfileFixerTests
+{
+    [Fact]
+    public void Only_clears_the_aorus_override()
+    {
+        string profile = """{"profile_name":"Main","controllers":[{"name":"X570 AORUS MASTER","zones":[{"name":"I/O Cover","active_mode":1},{"name":"PCI-E Accent","active_mode":2}]},{"name":"Other","zones":[{"name":"I/O Cover","active_mode":1}]}]}""";
+        var root = System.Text.Json.Nodes.JsonNode.Parse(profile)!;
+        Assert.True(ProfileFixer.Fix(root));
+        Assert.Equal(profile.Replace("\"I/O Cover\",\"active_mode\":1},{\"name\":\"PCI", "\"I/O Cover\",\"active_mode\":-1},{\"name\":\"PCI"), root.ToJsonString());
+        Assert.False(ProfileFixer.Fix(root));
+    }
+}

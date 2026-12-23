@@ -1,0 +1,158 @@
+using System.Diagnostics;
+
+namespace RigLights;
+
+/// <summary>Owns the OpenRGB connection. Sends a device's colors only when they differ from the last ones sent.</summary>
+public sealed class LightEngine(int port = 6742) : IDisposable
+{
+    sealed class Target
+    {
+        public required RgbDevice Device;
+        public required List<Rig.Run> Runs;
+        public required uint[] Next, Sent;
+        public required long IntervalMs;
+        public long DueAt;
+        public bool Ready;
+    }
+
+    readonly CancellationTokenSource stop = new();
+    readonly SemaphoreSlim wake = new(0, 1);
+    readonly object gate = new();
+    Look look = new();
+    string[] hub = ["top", "bottom", "rear", "none"];
+    (int channel, long until) flash = (-1, 0);
+    bool remap;
+    Task? loop;
+
+    public event Action<string, RgbDevice[]>? StatusChanged;
+    public static double Now => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds % 86400;     // shared clock with the page
+
+    public void Start() => loop ??= Task.Run(RunAsync);
+
+    public void Apply(Look next, string[] channels)
+    {
+        lock (gate)
+        {
+            look = next.Clone();
+            if (!hub.SequenceEqual(channels)) { hub = [.. channels]; remap = true; }
+        }
+        Wake();
+    }
+
+    /// <summary>Blinks one hub channel white so the user can see which fans it is.</summary>
+    public void Flash(int channel)
+    {
+        lock (gate) flash = (channel, Environment.TickCount64 + 3000);
+        Wake();
+    }
+
+    void Wake() { try { wake.Release(); } catch (SemaphoreFullException) { } }
+
+    async Task RunAsync()
+    {
+        var ct = stop.Token;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var client = new OpenRgbClient();
+                await client.ConnectAsync("127.0.0.1", port, ct);
+                await DriveAsync(client, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or InvalidDataException or OperationCanceledException or ArgumentOutOfRangeException)
+            {
+                Debug.WriteLine(e.Message);
+                StatusChanged?.Invoke("offline", []);
+            }
+            try { await Task.Delay(2000, ct); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    async Task DriveAsync(OpenRgbClient client, CancellationToken ct)
+    {
+        RgbDevice[] devices = [];
+        List<Target> targets = [];
+        long readAt = 0, settleAt = 0;
+        bool reload = true;
+
+        while (!ct.IsCancellationRequested)
+        {
+            await client.PumpAsync(ct);
+            long now = Environment.TickCount64;
+            if (client.DevicesChanged && !reload) { reload = true; readAt = now + 400; }        // let a burst of changes finish
+
+            if (reload && now >= readAt)
+            {
+                reload = false;
+                devices = await client.ReadDevicesAsync(ct);
+                targets = Build(devices);
+                settleAt = now + 4000;      // OpenRGB loads its own profile after detection; send ours once more after that
+                StatusChanged?.Invoke(devices.Length == 0 ? "starting" : "online", devices);
+            }
+
+            Look current; (int channel, long until) blink; bool rebuild;
+            lock (gate) { current = look; blink = flash; rebuild = remap; remap = false; }
+            if (rebuild) targets = Build(devices);
+            if (settleAt != 0 && now >= settleAt) { settleAt = 0; foreach (var t in targets) t.Ready = false; }
+
+            bool moving = !current.Night && Effects.Moves(current.Effect);
+            bool blinking = now < blink.until;
+            double time = Now;
+            foreach (var target in targets)
+            {
+                if (moving && target.Ready && now < target.DueAt) continue;
+                Paint(target, current, time, blinking ? blink.channel : -1, now);
+                if (target.Ready && target.Next.AsSpan().SequenceEqual(target.Sent)) continue;
+                if (!target.Ready) await client.SetCustomModeAsync(target.Device.Index, ct);
+                await client.UpdateLedsAsync(target.Device.Index, target.Next, ct);
+                (target.Next, target.Sent) = (target.Sent, target.Next);
+                target.Ready = true;
+                target.DueAt = now + target.IntervalMs;
+            }
+            await wake.WaitAsync(moving ? 25 : blinking ? 100 : 500, ct);
+        }
+    }
+
+    List<Target> Build(RgbDevice[] devices)
+    {
+        string[] channels;
+        lock (gate) channels = hub;
+        var list = new List<Target>();
+        int stick = 0;
+        foreach (var d in devices)
+        {
+            bool ram = d.Name.Contains("DRAM");
+            var runs = Rig.Map(d, channels, ram ? stick++ : 0);
+            if (runs.Count == 0 || d.LedCount == 0) continue;
+            bool fast = Rig.IsHub(d) || d.Name.Contains("G815");      // the rest are on slow buses
+            list.Add(new Target { Device = d, Runs = runs, Next = new uint[d.LedCount], Sent = new uint[d.LedCount], IntervalMs = fast ? 50 : 100 });
+        }
+        return list;
+    }
+
+    static void Paint(Target target, Look look, double t, int blinkChannel, long now)
+    {
+        Array.Clear(target.Next);
+        if (blinkChannel >= 0 && Rig.IsHub(target.Device) && blinkChannel < target.Device.Zones.Length)
+        {
+            var z = target.Device.Zones[blinkChannel];
+            if (now / 300 % 2 == 0) target.Next.AsSpan(z.LedStart, z.LedCount).Fill(0xffffff);
+            return;
+        }
+        if (look.Night) return;
+        foreach (var run in target.Runs)
+        {
+            uint rgb = Effects.Parse(look.Colors.GetValueOrDefault(run.Part.Id));
+            for (int i = 0; i < run.Count; i++)
+                target.Next[run.Start + i] = Effects.Eval(look.Effect, rgb,
+                    run.Part.Phase + run.Offset + 0.25 * i / run.Count, t, look.Speed, look.Brightness);
+        }
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        try { loop?.Wait(1000); } catch (AggregateException) { }
+    }
+}
