@@ -17,7 +17,7 @@ sealed class MainWindow : Form
     {
         this.onMessage = onMessage;
         Text = "Rig Lights";
-        Icon = TrayApp.LoadIcon();
+        Icon = TrayApp.LoadIcon(SystemInformation.IconSize);  // the taskbar uses the large one; the title bar picks its own size
         BackColor = Color.FromArgb(12, 13, 16);
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(LogicalToDeviceUnits(1280), LogicalToDeviceUnits(800));

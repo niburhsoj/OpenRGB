@@ -27,7 +27,7 @@ sealed class TrayApp : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Opening += (_, e) => { FillMenu(menu); e.Cancel = false; };
-        tray = new NotifyIcon { Text = "Rig Lights", Icon = LoadIcon(), ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Text = "Rig Lights", Icon = LoadIcon(SystemInformation.SmallIconSize), ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
 
         engine.StatusChanged += (s, devices) => ui.Post(_ =>
@@ -42,10 +42,10 @@ sealed class TrayApp : ApplicationContext
         if (!startHidden) ShowWindow();
     }
 
-    public static Icon LoadIcon()
+    public static Icon LoadIcon(Size size)
     {
         using var s = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico")!;
-        return new Icon(s, SystemInformation.SmallIconSize);
+        return new Icon(s, size);
     }
 
     public void ShowWindow() => ui.Post(_ =>

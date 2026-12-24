@@ -12,6 +12,7 @@ A small Windows app that shows this PC in 3D and controls every light in it. It 
 | Path | What it is |
 | --- | --- |
 | `RigLights/` | Windows app (.NET 8): tray icon, OpenRGB connection, effects |
+| `icon/` | Drawing of the app icon; `make_icon.py` turns it into `RigLights/app.ico` |
 | `web/` | 3D view and controls (three.js) |
 | `RigLights.Tests/` | Tests, run against a pretend OpenRGB |
 | `install/` | Install and uninstall scripts |
